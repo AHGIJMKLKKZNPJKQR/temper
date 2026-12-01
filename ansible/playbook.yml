@@ -13,6 +13,7 @@
     tls_key: "{{ tls_dir }}/{{ ntfy_domain }}.key"
     tls_fullchain: "{{ tls_dir }}/{{ ntfy_domain }}.crt"
     cloudflare_ips: "{{ cloudflare_ranges.results | map(attribute='content') | map('split') | flatten }}"
+    cloudflare_ipv4: "{{ cloudflare_ips | reject('search', ':') | list }}"
 
   handlers:
     - name: Reload crowdsec
@@ -82,12 +83,42 @@
         state: started
       loop: [crowdsec, crowdsec-firewall-bouncer]
 
-    - name: Allow SSH and HTTPS
+    - name: Fetch Cloudflare IP ranges
+      ansible.builtin.uri:
+        url: "https://www.cloudflare.com/ips-{{ item }}"
+        return_content: true
+      loop: [v4, v6]
+      register: cloudflare_ranges
+      check_mode: false
+
+    - name: Allow SSH
       community.general.ufw:
         rule: allow
-        port: "{{ item }}"
+        port: "22"
         proto: tcp
-      loop: ["22", "443"]
+
+    - name: Allow HTTPS from Cloudflare
+      community.general.ufw:
+        rule: allow
+        port: "443"
+        proto: tcp
+        from_ip: "{{ item }}"
+      loop: "{{ cloudflare_ips }}"
+
+    - name: Allow HTTPS from Cloudflare in GCP firewall
+      google.cloud.gcp_compute_firewall:
+        name: default-allow-https
+        project: "{{ gcp_project }}"
+        auth_kind: accesstoken
+        access_token: "{{ lookup('ansible.builtin.pipe', 'gcloud auth print-access-token') }}"
+        direction: INGRESS
+        allowed:
+          - ip_protocol: tcp
+            ports: ["443"]
+        source_ranges: "{{ cloudflare_ipv4 }}"
+        target_tags: [https-server]
+      delegate_to: localhost
+      become: false
 
     - name: Deny other incoming traffic
       community.general.ufw:
@@ -185,14 +216,6 @@
         path: /etc/nginx/sites-enabled/default
         state: absent
       notify: Reload nginx
-
-    - name: Fetch Cloudflare IP ranges
-      ansible.builtin.uri:
-        url: "https://www.cloudflare.com/ips-{{ item }}"
-        return_content: true
-      loop: [v4, v6]
-      register: cloudflare_ranges
-      check_mode: false
 
     - name: Configure nginx
       ansible.builtin.template:

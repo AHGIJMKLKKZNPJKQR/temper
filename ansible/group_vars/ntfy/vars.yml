@@ -3,6 +3,8 @@ ntfy_domain: gnatfatcat.stream
 acme_sh_version: "3.1.6"
 acme_sh_server: letsencrypt
 
+gcp_project: gothic-bastion-349418
+
 cloudflare_account_id: 2f33ae17803b354311797953e380792c
 cloudflare_api_token: "{{ vault_cloudflare_api_token }}"
 
